@@ -535,6 +535,10 @@ Restarts are paced so that a device that is really offline doesn't keep interrup
 - After a device restarts the session, it may restart it again only after 1 hour, then 2 and
   4 hours, then every 6 hours. The interval is reset when the device responds again.
 - Timeouts while the session is already reconnecting don't restart it.
+- A device that sends an offline notice (seen from a V1 vacuum switched off and an A01 Dyad going to
+  sleep) doesn't count timeouts until it is back: an online notice, any other MQTT message or a new
+  local connection. The notice is trusted for 6 hours, because the online notice can be lost; after
+  that the device may restart the session at most once every 6 hours.
 - A forced restart reconnects right away; other disconnects keep the exponential backoff.
 
 V1 devices answer most requests over the local connection, so their MQTT topic may carry no traffic

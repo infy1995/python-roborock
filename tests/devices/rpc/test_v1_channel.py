@@ -922,3 +922,22 @@ async def test_camera_decode_failure_does_not_log_payload(
         assert secret not in caplog.text
     finally:
         unsubscribe()
+
+
+async def test_v1_channel_local_connect_marks_device_online(
+    v1_channel: V1Channel,
+    mock_mqtt_channel: FakeChannel,
+    device_cache: DeviceCache,
+) -> None:
+    """Test that a local connection overrides an earlier offline notice, in case the online one was lost."""
+    device_cache_data = await device_cache.get()
+    device_cache_data.network_info = TEST_NETWORKING_INFO
+    await device_cache.set(device_cache_data)
+    mock_mqtt_channel.health_manager.on_offline()
+
+    unsub = await v1_channel.subscribe(Mock())
+    for _ in range(3):
+        await mock_mqtt_channel.health_manager.on_timeout()
+
+    mock_mqtt_channel.restart.assert_awaited_once()
+    unsub()

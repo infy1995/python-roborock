@@ -50,7 +50,9 @@ DECODER = create_mqtt_decoder(TEST_LOCAL_KEY)
 @pytest.fixture(name="mqtt_session", autouse=True)
 def setup_mqtt_session() -> Mock:
     """Fixture to set up the MQTT session for the tests."""
-    return AsyncMock()
+    session = AsyncMock()
+    session.health_manager = Mock(spec=HealthManager)
+    return session
 
 
 @pytest.fixture(name="mqtt_channel", autouse=True)
@@ -288,3 +290,40 @@ async def test_health_is_tracked_per_device(mqtt_session: Mock) -> None:
         await failing.health_manager.on_timeout()
 
     restart.assert_called_once()
+
+
+def build_online_notice(payload: bytes) -> bytes:
+    return ENCODER(RoborockMessage(protocol=RoborockMessageProtocol.DEVICE_ONLINE, payload=payload))
+
+
+@pytest.mark.parametrize(
+    ("messages", "restarts"),
+    [
+        ([build_online_notice(b'{"online":false}')], 0),
+        ([build_online_notice(b'{"online":false}'), build_online_notice(b'{"online":true}')], 1),
+        ([build_online_notice(b'{"online":false}'), ENCODER(TEST_RESPONSE)], 1),
+        ([build_online_notice(b"{}")], 1),
+    ],
+    ids=["offline", "online-again", "data-message", "invalid-notice"],
+)
+async def test_online_notice_reaches_health_manager(
+    mqtt_session: Mock,
+    mqtt_channel: MqttChannel,
+    mqtt_message_handler: Callable[[bytes], None],
+    messages: list[bytes],
+    restarts: int,
+) -> None:
+    """Test that timeouts of a device that announced it is offline don't restart the session."""
+    restart = AsyncMock()
+    mqtt_session.health_manager = HealthManager(restart)
+    callback = Mock()
+    unsub = await mqtt_channel.subscribe(callback)
+
+    for message in messages:
+        mqtt_message_handler(message)
+    for _ in range(3):
+        await mqtt_channel.health_manager.on_timeout()
+
+    assert restart.await_count == restarts
+    assert callback.call_count == len(messages)
+    unsub()
