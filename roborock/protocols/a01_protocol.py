@@ -92,17 +92,3 @@ def decode_rpc_response(message: RoborockMessage) -> dict[int, Any]:
         raise RoborockException(
             f"Invalid A01 message format: 'dps' key should be an integer for {message.payload!r}"
         ) from err
-
-
-def decode_online_notice(message: RoborockMessage) -> bool:
-    """Decode the plain JSON notice sent when a device goes to sleep (False) or wakes (True)."""
-    if not message.payload:
-        raise RoborockException("Invalid A01 online notice: missing payload")
-    try:
-        payload = json.loads(message.payload.decode())
-    except (json.JSONDecodeError, UnicodeDecodeError) as err:
-        raise RoborockException(f"Invalid A01 online notice: {err} for {message.payload!r}") from err
-
-    if not isinstance(payload, dict) or not isinstance(online := payload.get("online"), bool):
-        raise RoborockException(f"Invalid A01 online notice: expected a boolean 'online' in {message.payload!r}")
-    return online

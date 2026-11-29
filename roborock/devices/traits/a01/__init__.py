@@ -84,7 +84,8 @@ from roborock.devices.traits.a01.device_feature import (
 from roborock.devices.traits.common import TraitUpdateListener
 from roborock.devices.transport.mqtt_channel import MqttChannel
 from roborock.exceptions import RoborockException
-from roborock.protocols.a01_protocol import decode_datapoint_value, decode_online_notice, decode_rpc_response
+from roborock.protocols.a01_protocol import decode_datapoint_value, decode_rpc_response
+from roborock.protocols.online_notice import decode_online_notice
 from roborock.roborock_message import (
     RoborockDyadDataProtocol,
     RoborockMessage,
