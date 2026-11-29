@@ -7,6 +7,9 @@ and restart the connection if too many timeouts occur in succession.
 The broker can also stop delivering a single device's messages while other devices
 on the same connection keep working, so consecutive timeouts are also counted per
 device. Only a new connection brings the messages back.
+
+A device that announced it is offline doesn't answer either, but a restart can't help
+it, so its timeouts are ignored until it is back.
 """
 
 import datetime
@@ -30,6 +33,10 @@ RESTART_COOLDOWN = datetime.timedelta(minutes=30)
 DEVICE_RESTART_COOLDOWN = datetime.timedelta(hours=1)
 MAX_DEVICE_RESTART_COOLDOWN = datetime.timedelta(hours=6)
 
+# How long an offline notice is trusted. The online notice can be lost when the broker stops
+# delivering the device's messages, so after this long its timeouts count again.
+OFFLINE_NOTICE_TIMEOUT = datetime.timedelta(hours=6)
+
 
 @dataclass
 class _DeviceHealth:
@@ -38,6 +45,7 @@ class _DeviceHealth:
     consecutive_timeouts: int = 0
     restart_cooldown_start: datetime.datetime | None = None
     restart_cooldown: datetime.timedelta | None = None
+    offline_since: datetime.datetime | None = None
 
 
 def _duration(value: datetime.timedelta) -> datetime.timedelta:
@@ -87,6 +95,18 @@ class HealthManager:
         """Forget the timeouts counted on a previous connection."""
         self._reset_timeouts()
 
+    def on_device_online(self, device_id: str) -> None:
+        """Record that a device is online."""
+        self._device(device_id).offline_since = None
+
+    def on_device_offline(self, device_id: str) -> None:
+        """Record that a device announced it is offline, discarding its recent timeouts."""
+        device = self._device(device_id)
+        device.offline_since = datetime.datetime.now(datetime.UTC)
+        self._consecutive_timeouts = max(0, self._consecutive_timeouts - device.consecutive_timeouts)
+        self._timed_out_devices.discard(device_id)
+        device.consecutive_timeouts = 0
+
     async def on_success(self, device_id: str) -> None:
         """Record a successful communication event for a device."""
         self._consecutive_timeouts = 0
@@ -95,6 +115,7 @@ class HealthManager:
         device.consecutive_timeouts = 0
         device.restart_cooldown_start = None
         device.restart_cooldown = None
+        device.offline_since = None
 
     async def on_timeout(self, device_id: str) -> None:
         """Record a timeout event for a device.
@@ -104,6 +125,9 @@ class HealthManager:
         """
         now = datetime.datetime.now(datetime.UTC)
         device = self._device(device_id)
+        if device.offline_since is not None and now - device.offline_since < OFFLINE_NOTICE_TIMEOUT:
+            _LOGGER.debug("Ignoring timeout of offline device %s", redact_device_uid(device_id))
+            return
         device.consecutive_timeouts += 1
         cooldown_start, cooldown = device.restart_cooldown_start, device.restart_cooldown
         in_cooldown = cooldown_start is not None and cooldown is not None and now - cooldown_start < cooldown
@@ -156,6 +180,9 @@ class HealthManager:
         # Update the state before awaiting, so timeouts arriving meanwhile don't restart again.
         self._last_restart = now
         self._reset_timeouts()
+        # A device still marked offline gets one restart each time its notice expires.
+        if device.offline_since is not None:
+            device.offline_since = now
         await self._restart()
 
 
@@ -166,6 +193,14 @@ class DeviceHealthManager:
         """Initialize the device health manager."""
         self._health_manager = health_manager
         self._device_id = device_id
+
+    def on_online(self) -> None:
+        """Record that the device is online."""
+        self._health_manager.on_device_online(self._device_id)
+
+    def on_offline(self) -> None:
+        """Record that the device announced it is offline."""
+        self._health_manager.on_device_offline(self._device_id)
 
     async def on_success(self) -> None:
         """Record a successful communication event."""

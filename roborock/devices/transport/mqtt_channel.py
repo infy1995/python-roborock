@@ -10,7 +10,8 @@ from roborock.exceptions import RoborockException
 from roborock.mqtt.health_manager import DeviceHealthManager
 from roborock.mqtt.session import MqttParams, MqttQos, MqttSession, MqttSessionException
 from roborock.protocol import create_mqtt_decoder, create_mqtt_encoder
-from roborock.roborock_message import RoborockMessage
+from roborock.protocols.online_notice import decode_online_notice
+from roborock.roborock_message import RoborockMessage, RoborockMessageProtocol
 from roborock.util import RoborockLoggerAdapter
 
 from .channel import Channel
@@ -71,8 +72,29 @@ class MqttChannel(Channel):
 
         Returns a callable that can be used to unsubscribe from the topic.
         """
-        dispatch = decoder_callback(self._decoder, callback, _LOGGER)
+        dispatch = decoder_callback(self._decode_and_report, callback, _LOGGER)
         return await self._mqtt_session.subscribe(self._subscribe_topic, dispatch)
+
+    def _decode_and_report(self, data: bytes) -> list[RoborockMessage]:
+        """Decode data from the device's topic and report the online state it shows."""
+        messages = self._decoder(data)
+        for message in messages:
+            self._report_online_state(message)
+        return messages
+
+    def _report_online_state(self, message: RoborockMessage) -> None:
+        """Tell the health manager whether the device is online, based on a message from it."""
+        online = True
+        if message.protocol == RoborockMessageProtocol.DEVICE_ONLINE:
+            try:
+                online = decode_online_notice(message)
+            except RoborockException:
+                self._logger.debug("Ignoring malformed online notice", exc_info=True)
+                return
+        if online:
+            self.health_manager.on_online()
+        else:
+            self.health_manager.on_offline()
 
     async def subscribe_stream(self) -> AsyncGenerator[RoborockMessage, None]:
         """Subscribe to the device's message stream.

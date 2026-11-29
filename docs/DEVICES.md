@@ -16,7 +16,8 @@ Cloud and Network.
         *   Use `device.v1_properties.command.send()` for raw commands (start/stop).
     *   **Washers (A01)**: Use `device.dyad` or `device.zeo` for Dyad/Zeo devices.
         *   Read `api.values` for the latest known state, merged from query responses and unsolicited pushes.
-        *   Use `api.add_update_listener(callback)` to be notified when `values` changes.
+        *   Use `api.add_update_listener(callback)` to be notified when `values` or `api.is_online` changes.
+        *   Dyad devices announce sleep and wake with an online notice (not yet observed on Zeo), reported by `api.is_online`. After waking they do not send their state by themselves.
         *   Use `await api.query_values([...])` to poll specific data points.
         *   Use `await api.set_value(protocol, value)` to control.
     *   **Vacuums (B01 Q10)**: Use `device.b01_q10_properties` for Q10 series devices.
@@ -534,6 +535,10 @@ Restarts are paced so that a device that is really offline doesn't keep interrup
 - After a device restarts the session, it may restart it again only after 1 hour, then 2 and
   4 hours, then every 6 hours. The interval is reset when the device responds again.
 - Timeouts while the session is already reconnecting don't restart it.
+- A device that sends an offline notice (seen from a V1 vacuum switched off and an A01 Dyad going to
+  sleep) doesn't count timeouts until it is back: an online notice, any other MQTT message or a new
+  local connection. The notice is trusted for 6 hours, because the online notice can be lost; after
+  that the device may restart the session at most once every 6 hours.
 - A forced restart reconnects right away; other disconnects keep the exponential backoff.
 
 V1 devices answer most requests over the local connection, so their MQTT topic may carry no traffic

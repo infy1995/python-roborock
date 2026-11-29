@@ -11,6 +11,7 @@ import pytest
 from roborock.mqtt.health_manager import (
     DEVICE_RESTART_COOLDOWN,
     MAX_DEVICE_RESTART_COOLDOWN,
+    OFFLINE_NOTICE_TIMEOUT,
     DeviceHealthManager,
     HealthManager,
 )
@@ -184,7 +185,9 @@ async def test_single_failing_device_cooldown_grows(mock_datetime: Mock) -> None
         2 * DEVICE_RESTART_COOLDOWN,
         4 * DEVICE_RESTART_COOLDOWN,
         MAX_DEVICE_RESTART_COOLDOWN,
+        OFFLINE_NOTICE_TIMEOUT,
         MAX_DEVICE_RESTART_COOLDOWN,
+        OFFLINE_NOTICE_TIMEOUT,
     ):
         restart.reset_mock()
         mock_datetime.datetime.now.return_value = now + cooldown - datetime.timedelta(minutes=1)
@@ -296,3 +299,63 @@ async def test_restart_is_logged(caplog: pytest.LogCaptureFixture, mock_datetime
         "Restarting MQTT session: device ******ice-1 timed out 3 times in a row; "
         "it may restart the session again in 1:00:00 if it keeps failing (last restart: never)"
     ]
+
+
+async def test_offline_device_does_not_restart() -> None:
+    """Test that a device that announced it is offline doesn't restart the session."""
+    restart = AsyncMock()
+    device = DeviceHealthManager(HealthManager(restart=restart), DEVICE_ID)
+
+    device.on_offline()
+    await time_out(device, 10)
+
+    restart.assert_not_called()
+
+
+@pytest.mark.parametrize("response", [False, True])
+async def test_device_counts_again_once_it_is_back(response: bool) -> None:
+    """Test that an online notice or a response makes the device's timeouts count again."""
+    restart = AsyncMock()
+    device = DeviceHealthManager(HealthManager(restart=restart), DEVICE_ID)
+
+    device.on_offline()
+    if response:
+        await device.on_success()
+    else:
+        device.on_online()
+    await time_out(device, 2)
+    restart.assert_not_called()
+
+    await device.on_timeout()
+    restart.assert_called_once()
+
+
+async def test_offline_notice_discards_earlier_timeouts() -> None:
+    """Test that timeouts before an offline notice don't add to another device's timeout."""
+    restart = AsyncMock()
+    health_manager = HealthManager(restart=restart)
+    offline = DeviceHealthManager(health_manager, "offline")
+
+    await time_out(offline, 2)
+    offline.on_offline()
+    await DeviceHealthManager(health_manager, "other").on_timeout()
+
+    restart.assert_not_called()
+
+
+async def test_offline_notice_expires(mock_datetime: Mock) -> None:
+    """Test that a possibly lost online notice delays restarts but doesn't stop them."""
+    restart = AsyncMock()
+    device = DeviceHealthManager(HealthManager(restart=restart), DEVICE_ID)
+    device.on_offline()
+
+    for periods in (1, 2):
+        expiry = START + periods * OFFLINE_NOTICE_TIMEOUT
+        mock_datetime.datetime.now.return_value = expiry - datetime.timedelta(minutes=1)
+        await time_out(device, 10)
+        restart.assert_not_called()
+
+        mock_datetime.datetime.now.return_value = expiry
+        await time_out(device)
+        restart.assert_called_once()
+        restart.reset_mock()

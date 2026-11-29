@@ -483,6 +483,8 @@ class V1Channel(Channel):
         self._local_channel = local_channel
         self._local_unsub = await self._local_channel.subscribe(self._on_local_message)
         self._logger.info("Connected to local channel successfully")
+        # The device is reachable, even if its MQTT online notice was lost.
+        self._mqtt_channel.health_manager.on_online()
 
     async def _background_reconnect(self) -> None:
         """Task to run in the background to manage the local connection."""
